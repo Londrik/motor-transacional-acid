@@ -48,3 +48,28 @@ CREATE INDEX idx_outbox_pending_events
 | `redis_cache` | redis:7-alpine | 6379 | 6379 | Idempotência e Lock Distribuido |
 
 > **SELinux Note:** O mount do script DDL elege a flag `:ro,z` para garantir granularidade de leitura sem conflitos com o contexto SELinux do Fedora.
+---
+
+## 5. Motor Transacional de Alta Concorrência (Task 3)
+
+### 5.1 Fluxo de Isolamento e Controle de Concorrência
+```mermaid
+flowchart TDA
+    Client[Cliente HTTP] -->|1. POST /v1/transactions\n(Idempotency-Key)| API[FastAPI Engine]
+    API -->|2. Checa Cache / Lock| Redis[(Redis Cache & Lock)]
+    Redis -->|3. Retorna 200 Cached / 409 Conflict| Client
+    API -->|4. BEGIN TRANSACTION| pg[(PostgreSQL Primary)]
+    pg -->|5. SELECT ... FOR UPDATE| pg
+    pg -->|6. Insert Ledger & Outbox| pg
+    pg -->|7. INSERT Idempotency Keys| pg
+    pg -->|8. COMMIT\
+(HOU Update Fillfactor 80)| API
+    API -->|9. Libera Lock Lua & Salva Cache| Redis
+    API -->|8. 201 Created| Client
+```
+
+### 5.2 Mecanismos de Proteção e Invariantes Contábiis
+1. **Idempotência Efêmera no Redis:** Aquisição atomôica via `SET [0]: set_key NX PX 5000`, interceptando concorrências agressivas antes da abertura de conexões no banco relacional.
+2. **Isolamento Pessimista (Row-Level Locks):** `SELECT id, balance_cents, version FROM accounts WHERE id = $1 FOR UPDATE`, garantindo que nenhuma outra transação disputando a mesma conta altere o saldo em paralelo.
+3. **Persistência Atômica de Outbox:** Inserção de eventos de integração na tabela `Outbox_events` no mesmo bloco TX alinhado com o lançamento contábil imutÁvel (`account_ledger_entries`).
+4. **Concorrência em Testes:** Validação de 50 requisições concorrentes em execução simultânea com 100% de consistência no balance e ausência de race conditions.
