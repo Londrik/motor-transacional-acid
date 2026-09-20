@@ -48,3 +48,30 @@ CREATE INDEX idx_outbox_pending_events
 | `redis_cache` | redis:7-alpine | 6379 | 6379 | Idempotência e Lock Distribuido |
 
 > **SELinux Note:** O mount do script DDL elege a flag `:ro,z` para garantir granularidade de leitura sem conflitos com o contexto SELinux do Fedora.
+---
+
+## 4. Engine de Idempotência e Lock Distribuído (Task 2)
+
+### 4.1 Fluxo de Execução da Requisição
+```mermaid
+flowchart TD
+    A[Inicio: Requisicao HTTP] -->|Possui Idempotency-Key?| B{Validacao}
+    B -->|Nao[ Faltante] | C4[Retorna 400 Bad Request]
+    B -->|Sim | D[Search Redis Lock / Cache]
+    D -->|Cache Hit| C2[Retorna 200 OK Cached Response]
+    D -->|Lock Acquired| E[Abre Transacao PG]
+    D -->|Lock Active (In-Flight)| C3[Retorna 409 Conflict]
+    E -->|SELECT FOR UPDATE | F[Check Saldo]
+    F -->|Saldo Suficiente} G[Atualiza Saldo + Insert Ledger]
+    F -->|Saldo Insuficiente| H[Rollback + Release Lock]
+    G --> I[Insert Outbox Events]
+    I --> G[Insert Idempotency Keys]
+    Gd --> K[COMMIT Transacao]
+    K --> L[Salva Cache Redis + Libera Lock via Lua]
+    L --> M[Retorna 201 Created]
+```
+
+### 4.2 Mecanismo de Proteção de Concorrência
+1. **Lock Efêmero no Redis:** Aquisição atômica via `SET lock:idempotency:<uuid> <token> NX PX 5000` evita race conditions no gateway.
+2. **Liberação Segura via Lua:** Garante que um processo não delete o lock de outro caso o timeout seja alcançado.
+3. **Persistência Relacional:** Tabela `idempotency_keys` armazena o payload da resposta para reply determinístico em falhas de rede.
