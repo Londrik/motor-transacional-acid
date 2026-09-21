@@ -48,3 +48,26 @@ CREATE INDEX idx_outbox_pending_events
 | `redis_cache` | redis:7-alpine | 6379 | 6379 | Idempotência e Lock Distribuido |
 
 > **SELinux Note:** O mount do script DDL elege a flag `:ro,z` para garantir granularidade de leitura sem conflitos com o contexto SELinux do Fedora.
+---
+
+## 6. Transactional Outbox Relay Worker (Task 4)
+
+### 6.1 Desacoplamento e Eliminação de Dual-Write
+Em arquiteturas distribuídas, tentar atualizar o banco relacional e publicar diretamente em um broker na mesma rota HTTP gera inconsistências graves em caso de queda do processo. O Projeto A persiste o evento de integração na tabela `account_ledger_entries` e `contas (outbox_events`) dentro do mesmo bloco ACID.
+
+```mermaid
+flowchart LR
+    A[FastAPI Route] -->|1t. ACID Commit| B[(PostgreSQL)]
+    B[(PostgreSQL)] -->|2t. Persiste Outbox PENDING| B
+    C.Worker 1[Outbox Relay 1] -->|3t. SELECT FOR UPDATE SKIP LOCKED| B
+    D.Worker 2[Outbox Relay 2] -->|4t. SELECT FOR UPDATE SKIP LOCKED| B
+    C -->|5t. Publish Event| E[Message Broker / Kafka]
+    D -->|6t. Publish Event| E
+    C -->|7t. UPDATE status = PROCESSED| B
+    D -->|8t. UPDATE status = PROCESSED| B
+```
+
+### 6.2 Garantias de Engenharia de Dados
+1. **SKIP LOCKED Concurrency:** A cláusula `SELECT ... FOR UPDATE SKIP LOCKED` permite que múltiplos daemons assíncronos drenem a mesma fila relacional sem colisão de locks e sem gerar bloat por spin.locks.
+2. **Semântica At-Least-Once:** Os eventos só são marcados como `PROCESSED` após o ACK de publicação no message broker, prevenindo perdas de mensagens em caso de falhas no worker.
+3. **Indexação Parcial:** O índice `idx_outbox_pending_events` vapula apenas registros ativos com `WHERE status = 'PENDING'`, garantindo que a varredura do relay tenha complexidade O (log N), mesmo com bilhões de linhas no histórico.
