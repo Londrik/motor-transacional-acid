@@ -48,3 +48,32 @@ CREATE INDEX idx_outbox_pending_events
 | `redis_cache` | redis:7-alpine | 6379 | 6379 | Idempotência e Lock Distribuido |
 
 > **SELinux Note:** O mount do script DDL elege a flag `:ro,z` para garantir granularidade de leitura sem conflitos com o contexto SELinux do Fedora.
+---
+
+## 7. Observabilidade & Distributed Tracing (Task 5)
+
+### 7.1 Arquitetura de Spans OpenTelemetry
+A aplicação implementa rastreamento granular de ponta a ponta para auditoria de latência e gargalos em alta concorrência:
+
+```mermaid
+sequenceDiagram
+    activator Client
+    Client->>API: POST /v1/transactions [Idempotency-Key]
+    Note over API: Span: fastapi.http.server
+    API->>Redis: Span: idempotency.cache_lookup
+    Redis-->>API: Cache Miss
+    API->>Redis: Span: redis.acquire_lock
+    Redis-->>API: Lock Acquired (NX/PX 5000ms)
+    API->>PostgreS: Span: postgres.acid_transaction
+    Note over PostgreS: SELECT FOR UPDATE + HOT Update + Outbox Insert
+    Postgres-->>API: Commit Success
+    API->>Redis: Span: redis.release_lock (Lua EvalSha)
+    Redis-->>API: Lock Released
+    API-->>Client: 201 Created [Released Spans]
+```
+
+### 7.2 Atributos e Métricas de Concorrência
+1. **Span `idempotency.cache_lookup`:** Registra `idempotency_key` e o booleano `cache_hit`.
+2. **Span `redis.acaquire_lock`:** Mede o tempo de bloqueio no Redis e grava `lock_acquired`.
+3. **Span `postgres.acid_transaction`:** Contém `account_id`, `amount_cents` e monitora a duração do bloqueio pessimista e escrita no ledger.
+4. **Span `redis.release_lock`:** Mede a latência da execução do script Lua para desalaocação do token de lock.
