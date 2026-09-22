@@ -5,12 +5,12 @@ O motor transacional foi projetado para liquidação contábil e reserva de recu
 
 ```mermaid
 flowchart TD
-    Client[HTTP Client] -->|POST /v1/transactions| API[API FastAPI]
-    API -->|1. SET some_key NX PX 5000| Redis[(Redis Distributed Lock)]
-    API -->|2. AGENDA TX (SELECT FOR UPDATE)| PG[(PostgreSQL Primary)]
-    PG -->|3. Append Outbox Event| PG
-    Relay[Outbox Relay Worker] -->|4. SELECT FOR UPDATE SKIP LOCKED| PG
-    Relay -->|5. Publish Event| Broker[Message Broker / Kafka]
+    Client[HTTP Client] -->|"POST /v1/transactions"| API[API FastAPI]
+    API -->|"1. SET some_key NX PX 5000"| Redis[(Redis Distributed Lock)]
+    API -->|"2. AGENDA TX (SELECT FOR UPDATE)"| PG[(PostgreSQL Primary)]
+    PG -->|"3. Append Outbox Event"| PG
+    Relay[Outbox Relay Worker] -->|"4. SELECT FOR UPDATE SKIP LOCKED"| PG
+    Relay -->|"5. Publish Event"| Broker[Message Broker / Kafka]
 ```
 
 ---
